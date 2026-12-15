@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sketch to Picture: draw it, AI paints it</title>
+<script src="https://js.puter.com/v2/"></script>
+<style>
+  :root { --bg:#0f1115; --card:#181b22; --line:#262a33; --text:#e9ebf0; --muted:#8a90a0; --accent:#e48a52; --accent2:#5b8def; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--text); padding:24px 16px 40px; }
+  a { color: var(--accent2); }
+  header { max-width:1180px; margin:0 auto 18px; display:flex; justify-content:space-between; align-items:flex-end; gap:12px; flex-wrap:wrap; }
+  h1 { font-size:26px; margin:0 0 4px; letter-spacing:-0.3px; }
+  .sub { color:var(--muted); margin:0; font-size:14px; }
+  .nav { font-size:14px; }
+  main { max-width:1180px; margin:0 auto; display:grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap:18px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .card { background:var(--card); border-radius:16px; padding:16px; }
+  .card h2 { font-size:13px; text-transform:uppercase; letter-spacing:1px; color:var(--muted); margin:0 0 12px; font-weight:600; }
+
+  .tools { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:12px; }
+  .btn { background:var(--line); color:var(--text); border:0; border-radius:8px; padding:8px 12px; font-size:14px; cursor:pointer; display:inline-flex; align-items:center; gap:6px; }
+  .btn:hover { filter:brightness(1.2); }
+  .btn.on { background:var(--accent2); color:#fff; }
+  .btn:disabled { opacity:.45; cursor:default; }
+  .sep { width:1px; height:24px; background:var(--line); margin:0 2px; }
+  .size { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:13px; }
+  .size input { width:110px; accent-color: var(--accent2); }
+  #dot { width:28px; height:28px; display:flex; align-items:center; justify-content:center; }
+  #dot span { display:block; border-radius:50%; background:#000; }
+
+  .palette { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; align-items:center; }
+  .sw { width:26px; height:26px; border-radius:50%; border:2px solid transparent; cursor:pointer; box-shadow: inset 0 0 0 1px rgba(255,255,255,.15); }
+  .sw.on { border-color:#fff; transform:scale(1.12); }
+  #picker { width:30px; height:30px; border:0; padding:0; background:none; cursor:pointer; }
+
+  .canvas-wrap { position:relative; width:100%; aspect-ratio:1/1; border-radius:12px; overflow:hidden; background:#fff; }
+  canvas#pad { width:100%; height:100%; display:block; touch-action:none; cursor:crosshair; }
+
+  .field { display:block; margin-bottom:12px; }
+  .field span { display:block; font-size:13px; color:var(--muted); margin-bottom:6px; }
+  input[type=text], select { width:100%; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:10px 12px; font-size:14px; }
+  .styles { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:14px; }
+  .chip { background:var(--bg); border:1px solid var(--line); color:var(--text); border-radius:999px; padding:6px 12px; font-size:13px; cursor:pointer; }
+  .chip.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  #go { width:100%; justify-content:center; background:var(--accent); color:#fff; font-size:16px; font-weight:600; padding:12px; border-radius:10px; }
+  #status { color:var(--muted); font-size:13px; min-height:18px; margin:10px 0; }
+  #status.err { color:#ff8a8a; }
+
+  .result { position:relative; width:100%; aspect-ratio:1/1; border-radius:12px; background:var(--bg); border:1px dashed var(--line); display:flex; align-items:center; justify-content:center; overflow:hidden; }
+  .result img { width:100%; height:100%; object-fit:contain; display:block; }
+  .placeholder { color:var(--muted); font-size:14px; text-align:center; padding:20px; line-height:1.5; }
+  .spinner { width:42px; height:42px; border:4px solid var(--line); border-top-color:var(--accent); border-radius:50%; animation:spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .row { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
+  .note { color:var(--muted); font-size:12px; margin-top:14px; line-height:1.5; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Sketch to Picture</h1>
+    <p class="sub">Draw anything with the brushes, then let AI turn it into a finished picture that keeps your layout and colours.</p>
+  </div>
+  <div class="nav"><a href="../">← Handwriting Recognizer</a></div>
+</header>
+
+<main>
+  <section class="card">
+    <h2>1. Draw</h2>
+    <div class="tools">
+      <button class="btn on" data-tool="brush" title="Brush (B)">🖌️ Brush</button>
+      <button class="btn" data-tool="eraser" title="Eraser (E)">🧽 Eraser</button>
+      <button class="btn" data-tool="fill" title="Fill bucket (F)">🪣 Fill</button>
+      <span class="sep"></span>
+      <div class="size">
+        <span>Size</span>
+        <input id="size" type="range" min="2" max="80" value="14">
+        <div id="dot"><span></span></div>
+      </div>
+      <span class="sep"></span>
+      <button class="btn" id="undo" title="Undo (Ctrl+Z)">↶ Undo</button>
+      <button class="btn" id="redo" title="Redo (Ctrl+Y)">↷ Redo</button>
+      <button class="btn" id="clear" title="Clear canvas">🗑️ Clear</button>
+    </div>
+    <div class="palette" id="palette">
+      <input id="picker" type="color" value="#000000" title="Pick any colour">
+    </div>
+    <div class="canvas-wrap"><canvas id="pad" width="768" height="768"></canvas></div>
+  </section>
+
+  <section class="card">
+    <h2>2. Make it a picture</h2>
+    <label class="field">
+      <span>What did you draw? (optional, but it helps)</span>
+      <input id="desc" type="text" placeholder="e.g. a small house by a lake with mountains and a sunset">
+    </label>
+    <div class="field" style="margin-bottom:6px"><span>Style</span></div>
+    <div class="styles" id="styles"></div>
+    <label class="field">
+      <span>AI model</span>
+      <select id="model">
+        <option value="google/gemini-nano-banana-2.1">Nano Banana 2.1 (fast, cheapest)</option>
+        <option value="gemini-3.1-flash-image-preview">Nano Banana 2</option>
+        <option value="gemini-3-pro-image-preview">Nano Banana Pro (best quality, slower)</option>
+      </select>
+    </label>
+    <button class="btn" id="go">✨ Make it beautiful</button>
+    <div id="status"></div>
+    <div class="result" id="result">
+      <div class="placeholder">Your finished picture will appear here.<br>The first time, Puter asks you to sign in (free).</div>
+    </div>
+    <div class="row">
+      <button class="btn" id="download" disabled>⬇️ Download</button>
+      <button class="btn" id="again" disabled>🔁 Try again</button>
+      <button class="btn" id="compare" disabled>👀 Hold to see sketch</button>
+    </div>
+    <p class="note">The AI runs through <a href="https://developer.puter.com/" target="_blank" rel="noopener">Puter.js</a> using Google's Nano Banana image models.
+      Each visitor uses their own free Puter account, so this site needs no API key or server.</p>
+  </section>
+</main>
+
+<script>
+// ---------- Drawing ----------
+const W = 768;
+const pad = document.getElementById('pad');
+const ctx = pad.getContext('2d', { willReadFrequently: true });
+const COLORS = ['#000000', '#5b5b5b', '#ffffff', '#8b4513', '#e53935', '#ff7043', '#fb8c00', '#fdd835',
+                '#7cb342', '#2e7d32', '#00acc1', '#1e88e5', '#3949ab', '#8e24aa', '#ec407a', '#f8bbd0', '#ffe0b2', '#b3e5fc'];
+let tool = 'brush', color = '#000000', size = 14, drawing = false, last = null;
+const undoStack = [], redoStack = [];
+
+function fillWhite() { ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, W); }
+fillWhite();
+
+// palette
+const palette = document.getElementById('palette'), picker = document.getElementById('picker');
+COLORS.forEach(c => {
+  const s = document.createElement('div');
+  s.className = 'sw' + (c === color ? ' on' : ''); s.style.background = c; s.title = c;
+  s.onclick = () => setColor(c, s);
+  palette.insertBefore(s, picker);
+});
+picker.oninput = () => setColor(picker.value, null);
+function setColor(c, el) {
+  color = c; picker.value = c;
+  document.querySelectorAll('.sw').forEach(x => x.classList.toggle('on', x === el));
+  if (tool === 'eraser') setTool('brush');
+  updateDot();
+}
+
+// tools
+document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
+function setTool(t) {
+  tool = t;
+  document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
+  pad.style.cursor = t === 'fill' ? 'cell' : 'crosshair';
+  updateDot();
+}
+const sizeEl = document.getElementById('size');
+sizeEl.oninput = () => { size = +sizeEl.value; updateDot(); };
+function updateDot() {
+  const d = document.querySelector('#dot span'), px = Math.max(3, Math.min(28, size * 0.45));
+  d.style.width = d.style.height = px + 'px';
+  d.style.background = tool === 'eraser' ? '#fff' : color;
+  d.style.boxShadow = 'inset 0 0 0 1px rgba(128,128,128,.6)';
+}
+updateDot();
+
+// undo / redo
+function snapshot() { undoStack.push(ctx.getImageData(0, 0, W, W)); if (undoStack.length > 40) undoStack.shift(); redoStack.length = 0; syncHistory(); }
+function syncHistory() { document.getElementById('undo').disabled = !undoStack.length; document.getElementById('redo').disabled = !redoStack.length; }
+function undo() { if (!undoStack.length) return; redoStack.push(ctx.getImageData(0, 0, W, W)); ctx.putImageData(undoStack.pop(), 0, 0); syncHistory(); }
+function redo() { if (!redoStack.length) return; undoStack.push(ctx.getImageData(0, 0, W, W)); ctx.putImageData(redoStack.pop(), 0, 0); syncHistory(); }
+document.getElementById('undo').onclick = undo;
+document.getElementById('redo').onclick = redo;
+document.getElementById('clear').onclick = () => { snapshot(); fillWhite(); };
+syncHistory();
+
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  const k = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+  else if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); redo(); }
+  else if (k === 'b') setTool('brush'); else if (k === 'e') setTool('eraser'); else if (k === 'f') setTool('fill');
+  else if (k === '[') { sizeEl.value = size = Math.max(2, size - 2); updateDot(); }
+  else if (k === ']') { sizeEl.value = size = Math.min(80, size + 2); updateDot(); }
+});
+
+function pos(e) { const r = pad.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * W / r.height]; }
+function stroke(a, b, pressure) {
+  ctx.strokeStyle = tool === 'eraser' ? '#ffffff' : color;
+  ctx.lineWidth = size * (pressure > 0 && pressure !== 0.5 ? 0.5 + pressure : 1);
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+}
+pad.addEventListener('pointerdown', e => {
+  const p = pos(e);
+  snapshot();
+  if (tool === 'fill') { floodFill(Math.floor(p[0]), Math.floor(p[1]), color); return; }
+  drawing = true; last = p; pad.setPointerCapture(e.pointerId);
+  stroke(p, [p[0] + 0.01, p[1] + 0.01], e.pressure);
+});
+pad.addEventListener('pointermove', e => {
+  if (!drawing) return;
+  const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+  for (const ev of events) { const p = pos(ev); stroke(last, p, ev.pressure); last = p; }
+});
+['pointerup', 'pointercancel', 'pointerleave'].forEach(t => pad.addEventListener(t, () => { drawing = false; }));
+
+// Scanline flood fill with a small colour tolerance (so anti-aliased edges fill cleanly)
+function floodFill(x, y, hex) {
+  if (x < 0 || y < 0 || x >= W || y >= W) return;
+  const img = ctx.getImageData(0, 0, W, W), d = img.data;
+  const fr = parseInt(hex.slice(1, 3), 16), fg = parseInt(hex.slice(3, 5), 16), fb = parseInt(hex.slice(5, 7), 16);
+  const i0 = (y * W + x) * 4, tr = d[i0], tg = d[i0 + 1], tb = d[i0 + 2];
+  if (Math.abs(tr - fr) + Math.abs(tg - fg) + Math.abs(tb - fb) < 6) return;
+  const TOL = 90;
+  const match = i => Math.abs(d[i] - tr) + Math.abs(d[i + 1] - tg) + Math.abs(d[i + 2] - tb) <= TOL;
+  const seen = new Uint8Array(W * W), stack = [[x, y]];
+  while (stack.length) {
+    let [cx, cy] = stack.pop();
+    while (cx >= 0 && !seen[cy * W + cx] && match((cy * W + cx) * 4)) cx--;
+    cx++;
+    let up = false, down = false;
+    while (cx < W && !seen[cy * W + cx] && match((cy * W + cx) * 4)) {
+      const k = cy * W + cx, i = k * 4;
+      seen[k] = 1; d[i] = fr; d[i + 1] = fg; d[i + 2] = fb; d[i + 3] = 255;
+      if (cy > 0) { const m = !seen[k - W] && match(i - W * 4); if (m && !up) { stack.push([cx, cy - 1]); up = true; } else if (!m) up = false; }
+      if (cy < W - 1) { const m = !seen[k + W] && match(i + W * 4); if (m && !down) { stack.push([cx, cy + 1]); down = true; } else if (!m) down = false; }
+      cx++;
+    }
+  }
+  // grow the fill by one pixel into the stroke edge so no white halo is left
+  const grow = new Uint8Array(seen);
+  for (let yy = 1; yy < W - 1; yy++) for (let xx = 1; xx < W - 1; xx++) {
+    const k = yy * W + xx;
+    if (!seen[k] && (seen[k - 1] || seen[k + 1] || seen[k - W] || seen[k + W])) {
+      const i = k * 4, dist = Math.abs(d[i] - tr) + Math.abs(d[i + 1] - tg) + Math.abs(d[i + 2] - tb);
+      if (dist < 300) { grow[k] = 1; d[i] = fr; d[i + 1] = fg; d[i + 2] = fb; }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+// ---------- AI ----------
+const STYLES = {
+  'Realistic photo': 'a realistic, high-detail photograph with natural lighting',
+  'Digital painting': 'a polished digital painting with rich colours and soft lighting',
+  'Watercolor': 'a beautiful watercolor painting on textured paper',
+  'Anime': 'a vibrant anime-style illustration with clean line art and cel shading',
+  'Cartoon': 'a cheerful, colourful cartoon illustration with bold clean outlines',
+  '3D render': 'a cute, high-quality 3D render with soft studio lighting',
+  'Oil painting': 'a classic oil painting with visible brush strokes',
+  'Pixel art': 'detailed retro pixel art'
+};
+let style = 'Digital painting';
+const stylesEl = document.getElementById('styles');
+Object.keys(STYLES).forEach(s => {
+  const c = document.createElement('button');
+  c.className = 'chip' + (s === style ? ' on' : ''); c.textContent = s;
+  c.onclick = () => { style = s; document.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === c)); };
+  stylesEl.appendChild(c);
+});
+
+function isBlank() {
+  const d = ctx.getImageData(0, 0, W, W).data;
+  for (let i = 0; i < d.length; i += 16) if (d[i] < 245 || d[i + 1] < 245 || d[i + 2] < 245) return false;
+  return true;
+}
+
+function buildPrompt() {
+  const desc = document.getElementById('desc').value.trim();
+  return [
+    'This is a rough hand-drawn sketch made with a mouse or finger in a simple paint app.',
+    `Redraw it as ${STYLES[style]}.`,
+    desc ? `The sketch shows: ${desc}.` : 'Work out what the sketch shows and make it look like that.',
+    'Keep the same composition: every object stays in the same place, with the same size, shape and pose.',
+    'Use the colours the artist chose for each area, but make them look natural and refined, with proper shading, lighting, texture and detail.',
+    'Fix wobbly lines and fill in empty or white areas with a fitting background.',
+    'Output one finished square image only, with no text, borders or captions.'
+  ].join(' ');
+}
+
+const statusEl = document.getElementById('status'), resultEl = document.getElementById('result');
+const goBtn = document.getElementById('go'), dlBtn = document.getElementById('download'),
+      againBtn = document.getElementById('again'), cmpBtn = document.getElementById('compare');
+let lastSketch = null, lastResult = null;
+
+function setStatus(msg, err) { statusEl.textContent = msg; statusEl.className = err ? 'err' : ''; }
+
+async function generate() {
+  if (isBlank()) { setStatus('Draw something first!', true); return; }
+  if (typeof puter === 'undefined') { setStatus('Could not load Puter.js. Check your internet connection or ad blocker, then reload.', true); return; }
+  const dataUrl = pad.toDataURL('image/png');
+  lastSketch = dataUrl;
+  const base64 = dataUrl.split(',')[1];
+  const chosen = document.getElementById('model').value;
+  const models = [chosen, 'google/gemini-nano-banana-2.1', 'gemini-3.1-flash-image-preview', 'google/gemini-2.5-flash-image']
+    .filter((m, i, a) => a.indexOf(m) === i);
+
+  goBtn.disabled = againBtn.disabled = true;
+  resultEl.innerHTML = '<div class="spinner"></div>';
+  const t0 = performance.now();
+  let lastErr = null;
+  for (const model of models) {
+    setStatus(model === chosen ? 'Painting your picture… (usually 10–30 seconds)' : `Trying another model (${model})…`);
+    try {
+      const img = await puter.ai.txt2img(buildPrompt(), { model, input_image: base64, input_image_mime_type: 'image/png' });
+      if (!img || !img.src) throw new Error('No image came back');
+      await img.decode().catch(() => {});
+      lastResult = img.src;
+      resultEl.innerHTML = '';
+      const shown = new Image(); shown.src = lastResult; shown.alt = 'AI picture made from your sketch';
+      resultEl.appendChild(shown);
+      setStatus(`Done in ${((performance.now() - t0) / 1000).toFixed(0)} s with ${model}.`);
+      dlBtn.disabled = againBtn.disabled = cmpBtn.disabled = false;
+      goBtn.disabled = false;
+      return;
+    } catch (e) {
+      lastErr = e;
+      const msg = (e && (e.message || (e.error && e.error.message) || e.toString())) || '';
+      console.warn('Model failed:', model, e);
+      if (/cancel|closed|denied|auth/i.test(msg)) break;   // user closed the sign-in window: don't keep retrying
+    }
+  }
+  const msg = (lastErr && (lastErr.message || (lastErr.error && lastErr.error.message))) || String(lastErr);
+  resultEl.innerHTML = '<div class="placeholder">Something went wrong. Please try again.</div>';
+  setStatus('Could not make the picture: ' + msg, true);
+  goBtn.disabled = false; againBtn.disabled = !lastSketch;
+}
+
+goBtn.onclick = generate;
+againBtn.onclick = generate;
+dlBtn.onclick = () => {
+  if (!lastResult) return;
+  const a = document.createElement('a');
+  a.href = lastResult; a.download = 'sketch-to-picture.png';
+  document.body.appendChild(a); a.click(); a.remove();
+};
+function showSketch(on) {
+  const img = resultEl.querySelector('img');
+  if (img && lastSketch && lastResult) img.src = on ? lastSketch : lastResult;
+}
+cmpBtn.addEventListener('pointerdown', () => showSketch(true));
+['pointerup', 'pointerleave', 'pointercancel'].forEach(t => cmpBtn.addEventListener(t, () => showSketch(false)));
+</script>
+</body>
+</html>
