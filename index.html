@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Handwriting Recognizer: Digits and Letters</title>
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"></script>
+<style>
+  :root { --bg:#0f1115; --card:#181b22; --text:#e9ebf0; --muted:#8a90a0; --accent:#5b8def; --accent2:#e48a52; --track:#262a33; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--text);
+         min-height:100vh; display:flex; flex-direction:column; align-items:center; padding:32px 16px; }
+  h1 { font-size:26px; margin:0 0 6px; letter-spacing:-0.3px; }
+  .sub { color:var(--muted); margin:0 0 22px; font-size:14px; text-align:center; }
+  .tabs { display:flex; background:var(--card); border-radius:999px; padding:4px; margin-bottom:22px; }
+  .tabs button { border:0; background:transparent; color:var(--muted); font-size:15px; padding:8px 22px; border-radius:999px; cursor:pointer; }
+  .tabs button.on { background:var(--accent); color:#fff; }
+  .tabs button.on[data-mode="letters"] { background:var(--accent2); }
+  .card { background:var(--card); border-radius:16px; padding:22px; display:flex; gap:28px; flex-wrap:wrap; justify-content:center; }
+  canvas#pad { background:#000; border-radius:12px; touch-action:none; cursor:crosshair; width:280px; height:280px; display:block; }
+  .row { display:flex; gap:10px; margin-top:12px; align-items:center; }
+  .row button { background:var(--track); color:var(--text); border:0; border-radius:8px; padding:8px 18px; font-size:14px; cursor:pointer; }
+  .hint { color:var(--muted); font-size:13px; }
+  .result { width:280px; }
+  .label { color:var(--muted); font-size:13px; text-transform:uppercase; letter-spacing:1px; }
+  #guess { font-size:96px; font-weight:700; line-height:1.05; min-height:100px; }
+  #conf { color:var(--muted); font-size:14px; margin-bottom:14px; min-height:18px; }
+  .bar { display:flex; align-items:center; gap:8px; margin:4px 0; font-size:13px; }
+  .bar .n { width:40px; }
+  .bar .t { flex:1; height:12px; background:var(--track); border-radius:6px; overflow:hidden; }
+  .bar .f { height:100%; width:0; background:var(--accent); border-radius:6px; transition:width .12s; }
+  body.letters .bar .f { background:var(--accent2); }
+  .bar .p { width:46px; text-align:right; color:var(--muted); }
+  #status { color:var(--muted); font-size:13px; margin-top:18px; }
+  footer { margin-top:auto; padding-top:28px; color:var(--muted); font-size:12px; text-align:center; }
+</style>
+</head>
+<body>
+  <h1>Handwriting Recognizer</h1>
+  <p class="sub">Draw a digit or a letter. A small neural network guesses it, right here in your browser.</p>
+
+  <div class="tabs">
+    <button data-mode="digits" class="on">Digits 0-9</button>
+    <button data-mode="letters">Letters A-Z</button>
+  </div>
+
+  <div class="card">
+    <div>
+      <canvas id="pad" width="280" height="280"></canvas>
+      <div class="row">
+        <button id="clear">Clear</button>
+        <span class="hint" id="hint">Draw one digit, big and centered</span>
+      </div>
+    </div>
+    <div class="result">
+      <div class="label">Prediction</div>
+      <div id="guess">?</div>
+      <div id="conf"></div>
+      <div class="label" id="toplabel">Scores</div>
+      <div id="bars"></div>
+    </div>
+  </div>
+  <div id="status">Loading models…</div>
+
+  <footer>CNNs trained on MNIST (digits) and EMNIST Letters, running with ONNX Runtime Web.</footer>
+
+<script>
+const CONFIG = {
+  digits:  { model: 'digits.onnx',  labels: '0123456789'.split(''), box: 20, mass: true,  blur: false, mean: 0.1307, std: 0.3081, top: 10,
+             hint: 'Draw one digit, big and centered' },
+  letters: { model: 'letters.onnx', labels: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''), box: 24, mass: false, blur: true, mean: 0.1722, std: 0.3309, top: 5,
+             hint: 'Draw one letter (A-Z or a-z), big and centered' }
+};
+let mode = 'digits';
+const sessions = {};
+
+const pad = document.getElementById('pad');
+const g = pad.getContext('2d');
+function resetPad() { g.fillStyle = '#000'; g.fillRect(0, 0, 280, 280); }
+resetPad();
+g.lineWidth = 20; g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = '#fff';
+
+let drawing = false, timer = null;
+function pos(e) { const r = pad.getBoundingClientRect(); return [(e.clientX - r.left) * 280 / r.width, (e.clientY - r.top) * 280 / r.height]; }
+pad.addEventListener('pointerdown', e => { drawing = true; pad.setPointerCapture(e.pointerId); const [x, y] = pos(e); g.beginPath(); g.moveTo(x, y); g.lineTo(x + 0.1, y + 0.1); g.stroke(); });
+pad.addEventListener('pointermove', e => { if (!drawing) return; const [x, y] = pos(e); g.lineTo(x, y); g.stroke(); schedule(60); });
+pad.addEventListener('pointerup', () => { drawing = false; schedule(0); });
+pad.addEventListener('pointercancel', () => { drawing = false; });
+document.getElementById('clear').onclick = () => { resetPad(); show(null); };
+
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+  mode = b.dataset.mode;
+  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
+  document.body.classList.toggle('letters', mode === 'letters');
+  document.getElementById('hint').textContent = CONFIG[mode].hint;
+  buildBars(); resetPad(); show(null);
+});
+
+function buildBars() {
+  const c = CONFIG[mode], bars = document.getElementById('bars');
+  document.getElementById('toplabel').textContent = mode === 'digits' ? 'Scores' : 'Top 5';
+  bars.innerHTML = '';
+  for (let i = 0; i < c.top; i++) bars.innerHTML += `<div class="bar"><span class="n" id="n${i}"></span><div class="t"><div class="f" id="f${i}"></div></div><span class="p" id="p${i}"></span></div>`;
+}
+buildBars();
+
+function schedule(ms) { clearTimeout(timer); timer = setTimeout(run, ms); }
+
+function grayOf(ctx) {
+  const d = ctx.getImageData(0, 0, 28, 28).data, a = new Float32Array(784);
+  for (let i = 0; i < 784; i++) a[i] = d[i * 4];
+  return a;
+}
+
+// Same steps as training-time preprocessing: crop, fit into a box, center, normalize.
+function preprocess() {
+  const c = CONFIG[mode];
+  const img = g.getImageData(0, 0, 280, 280).data;
+  let minX = 280, minY = 280, maxX = -1, maxY = -1;
+  for (let y = 0; y < 280; y++) for (let x = 0; x < 280; x++) {
+    if (img[(y * 280 + x) * 4] > 30) { if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; }
+  }
+  if (maxX < 0) return null;
+  const w = maxX - minX + 1, h = maxY - minY + 1, s = c.box / Math.max(w, h);
+  const nw = Math.max(1, Math.round(w * s)), nh = Math.max(1, Math.round(h * s));
+  let dx = Math.floor((28 - nw) / 2), dy = Math.floor((28 - nh) / 2);
+
+  const off = document.createElement('canvas'); off.width = off.height = 28;
+  const o = off.getContext('2d', { willReadFrequently: true });
+  o.imageSmoothingEnabled = true; o.imageSmoothingQuality = 'high';
+  const draw = (x, y) => { o.fillStyle = '#000'; o.fillRect(0, 0, 28, 28); o.drawImage(pad, minX, minY, w, h, x, y, nw, nh); return grayOf(o); };
+  let a = draw(dx, dy);
+
+  if (c.mass) {                       // shift so the center of mass sits at (14, 14), like MNIST
+    let m = 0, sx = 0, sy = 0;
+    for (let y = 0; y < 28; y++) for (let x = 0; x < 28; x++) { const v = a[y * 28 + x]; m += v; sx += v * x; sy += v * y; }
+    if (m > 0) a = draw(dx + 14 - sx / m, dy + 14 - sy / m);
+  }
+  if (c.blur) {                       // light Gaussian blur (sigma 0.6), like EMNIST
+    const k = [0.166, 0.668, 0.166], t = new Float32Array(784), b = new Float32Array(784);
+    for (let y = 0; y < 28; y++) for (let x = 0; x < 28; x++) {
+      let v = 0; for (let j = -1; j <= 1; j++) { const xx = Math.min(27, Math.max(0, x + j)); v += k[j + 1] * a[y * 28 + xx]; } t[y * 28 + x] = v; }
+    for (let y = 0; y < 28; y++) for (let x = 0; x < 28; x++) {
+      let v = 0; for (let j = -1; j <= 1; j++) { const yy = Math.min(27, Math.max(0, y + j)); v += k[j + 1] * t[yy * 28 + x]; } b[y * 28 + x] = v; }
+    a = b;
+  }
+  let max = 255;
+  if (c.blur) { max = 1; for (const v of a) if (v > max) max = v; }
+  const out = new Float32Array(784);
+  for (let i = 0; i < 784; i++) out[i] = (Math.min(1, Math.max(0, a[i] / max)) - c.mean) / c.std;
+  return out;
+}
+
+function softmax(z) { const m = Math.max(...z), e = z.map(v => Math.exp(v - m)), s = e.reduce((p, q) => p + q, 0); return e.map(v => v / s); }
+
+async function run() {
+  const c = CONFIG[mode], sess = sessions[mode];
+  if (!sess) return;
+  const x = preprocess();
+  if (!x) { show(null); return; }
+  const res = await sess.run({ input: new ort.Tensor('float32', x, [1, 1, 28, 28]) });
+  show(softmax(Array.from(res[sess.outputNames[0]].data)));
+}
+
+function show(p) {
+  const c = CONFIG[mode];
+  const order = p ? (mode === 'digits' ? [...Array(10).keys()] : [...p.keys()].sort((a, b) => p[b] - p[a]).slice(0, c.top)) : [];
+  for (let i = 0; i < c.top; i++) {
+    const k = order[i];
+    document.getElementById('n' + i).textContent = p ? (mode === 'letters' ? c.labels[k] + ' / ' + c.labels[k].toLowerCase() : c.labels[k]) : (mode === 'digits' ? c.labels[i] : '');
+    document.getElementById('f' + i).style.width = p ? (p[k] * 100) + '%' : '0';
+    document.getElementById('p' + i).textContent = p ? (p[k] * 100).toFixed(1) + '%' : '';
+  }
+  if (!p) { document.getElementById('guess').textContent = '?'; document.getElementById('conf').textContent = ''; return; }
+  const best = p.indexOf(Math.max(...p));
+  document.getElementById('guess').textContent = c.labels[best];
+  document.getElementById('conf').textContent = (p[best] * 100).toFixed(1) + '% confident';
+}
+show(null);
+
+(async () => {
+  try {
+    ort.env.wasm.numThreads = 1;
+    sessions.digits = await ort.InferenceSession.create(CONFIG.digits.model);
+    sessions.letters = await ort.InferenceSession.create(CONFIG.letters.model);
+    document.getElementById('status').textContent = 'Models loaded. Start drawing!';
+  } catch (e) {
+    document.getElementById('status').textContent = 'Could not load models: ' + e.message + ' (open this page through a web server, not as a local file).';
+  }
+})();
+</script>
+</body>
+</html>
