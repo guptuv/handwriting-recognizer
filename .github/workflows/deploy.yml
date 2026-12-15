@@ -21,27 +21,42 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Reuse trained models when train.py has not changed (paint-only updates deploy in ~1 minute)
+      - name: Cache trained models
+        id: models
+        uses: actions/cache@v4
+        with:
+          path: models
+          key: models-${{ hashFiles('train.py') }}
+
       - uses: actions/setup-python@v5
+        if: steps.models.outputs.cache-hit != 'true'
         with:
           python-version: '3.11'
 
       - name: Install dependencies (CPU PyTorch)
+        if: steps.models.outputs.cache-hit != 'true'
         run: |
           pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
           pip install onnx onnxruntime onnxscript numpy
 
       - name: Cache datasets
+        if: steps.models.outputs.cache-hit != 'true'
         uses: actions/cache@v4
         with:
           path: data
           key: datasets-mnist-emnist-v1
 
       - name: Train models and export to ONNX
-        run: python train.py _site
+        if: steps.models.outputs.cache-hit != 'true'
+        run: python train.py models
 
       - name: Assemble site
         run: |
+          mkdir -p _site
           cp index.html _site/
+          cp -r paint _site/
+          cp models/*.onnx _site/
           touch _site/.nojekyll
 
       - uses: actions/upload-pages-artifact@v3
